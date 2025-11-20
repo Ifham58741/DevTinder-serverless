@@ -153,10 +153,10 @@ const login = asyncHandler(async (event) => {
     { ':now': new Date().toISOString() }
   );
   
-  // Generate JWT
+
   const token = generateToken(user.userId, normalizedEmail);
   
-  // Remove sensitive data
+
   const { passwordHash, ...userWithoutPassword } = user;
   
   return successResponse({
@@ -173,9 +173,7 @@ const login = asyncHandler(async (event) => {
 
 // ==================== LOGOUT ====================
 const logout = asyncHandler(async (event) => {
-  // JWT is stateless, so logout is handled client-side by deleting token
-  // This endpoint exists for completeness and could be used for token blacklisting
-  
+
   return successResponse(null, 'Logged out successfully');
 });
 

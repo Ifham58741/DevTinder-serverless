@@ -106,18 +106,19 @@ const getRequests = asyncHandler(async (event) => {
   }
   
   // Query received requests
+  // FIX: Moved :status to the 3rd argument and removed ExpressionAttributeValues from options
   const result = await dbQuery(
     TABLES.CONNECTIONS,
     'GSI1PK = :user AND begins_with(GSI1SK, :prefix)',
     {
       ':user': `USER#${userId}`,
-      ':prefix': 'RECEIVED#'
+      ':prefix': 'RECEIVED#',
+      ':status': status // Added here
     },
     {
       IndexName: 'ReverseIndex',
       FilterExpression: '#status = :status',
       ExpressionAttributeNames: { '#status': 'status' },
-      ExpressionAttributeValues: { ':status': status },
       ScanIndexForward: false
     }
   );
@@ -221,33 +222,35 @@ const getConnections = asyncHandler(async (event) => {
   const userId = event.requestContext.authorizer.userId;
   
   // Get connections where I sent request AND status = accepted
+  // FIX: Moved :accepted to 3rd argument
   const sentPromise = dbQuery(
     TABLES.CONNECTIONS,
     'PK = :user AND begins_with(SK, :prefix)',
     {
       ':user': `USER#${userId}`,
-      ':prefix': 'REQUEST#'
+      ':prefix': 'REQUEST#',
+      ':accepted': 'accepted' // Added here
     },
     {
       FilterExpression: '#status = :accepted',
-      ExpressionAttributeNames: { '#status': 'status' },
-      ExpressionAttributeValues: { ':accepted': 'accepted' }
+      ExpressionAttributeNames: { '#status': 'status' }
     }
   );
   
   // Get connections where I received request AND status = accepted
+  // FIX: Moved :accepted to 3rd argument
   const receivedPromise = dbQuery(
     TABLES.CONNECTIONS,
     'GSI1PK = :user AND begins_with(GSI1SK, :prefix)',
     {
       ':user': `USER#${userId}`,
-      ':prefix': 'RECEIVED#'
+      ':prefix': 'RECEIVED#',
+      ':accepted': 'accepted' // Added here
     },
     {
       IndexName: 'ReverseIndex',
       FilterExpression: '#status = :accepted',
-      ExpressionAttributeNames: { '#status': 'status' },
-      ExpressionAttributeValues: { ':accepted': 'accepted' }
+      ExpressionAttributeNames: { '#status': 'status' }
     }
   );
   

@@ -40,7 +40,9 @@
   "author": "DevTinder Team",
   "license": "MIT",
   "dependencies": {
-    "bcryptjs": "^3.0.3"
+    "bcryptjs": "^3.0.3",
+    "node-fetch": "^3.3.2",
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "^3.470.0",

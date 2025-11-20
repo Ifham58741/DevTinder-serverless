@@ -38,8 +38,8 @@ async function setupSecrets() {
     }
   }
 
-  console.log('\n✨ Secrets setup complete!');
-  console.log('\n⚠️  IMPORTANT: Update the JWT_SECRET in production!');
+  console.log('\n Secrets setup complete!');
+  console.log('\n  IMPORTANT: Update the JWT_SECRET in production!');
   console.log('   Set environment variables before deployment:');
   console.log('   export JWT_SECRET="your-secure-secret"');
   console.log('   export RAZORPAY_KEY_ID="rzp_live_xxx"');
