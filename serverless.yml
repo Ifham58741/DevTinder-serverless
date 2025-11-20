@@ -1,0 +1,849 @@
+service: devtinder
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  architecture: arm64
+  region: ${opt:region, 'us-east-1'}
+  stage: ${opt:stage, 'dev'}
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 7
+  
+  environment:
+    STAGE: ${self:provider.stage}
+    REGION: ${self:provider.region}
+    USERS_TABLE: ${self:service}-users-${self:provider.stage}
+    CONNECTIONS_TABLE: ${self:service}-connections-${self:provider.stage}
+    CHATS_TABLE: ${self:service}-chats-${self:provider.stage}
+    PAYMENTS_TABLE: ${self:service}-payments-${self:provider.stage}
+    WS_CONNECTIONS_TABLE: ${self:service}-ws-connections-${self:provider.stage}
+    JWT_SECRET: mdifhamullah123@
+    RAZORPAY_KEY_ID: jfaffakffkalfjjk34kkalflajf
+    RAZORPAY_KEY_SECRET: kafjfhdkfjfskafhkjfdsakfeidsfk
+  
+  iam:
+    role:
+      statements:
+        # DynamoDB Permissions
+        - Effect: Allow
+          Action:
+            - dynamodb:PutItem
+            - dynamodb:GetItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:BatchWriteItem
+            - dynamodb:TransactWriteItems
+          Resource:
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.USERS_TABLE}
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.USERS_TABLE}/index/*
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.CONNECTIONS_TABLE}
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.CONNECTIONS_TABLE}/index/*
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.CHATS_TABLE}
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.CHATS_TABLE}/index/*
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.PAYMENTS_TABLE}
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.PAYMENTS_TABLE}/index/*
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.WS_CONNECTIONS_TABLE}
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.WS_CONNECTIONS_TABLE}/index/*
+        
+        # DynamoDB Streams Permissions
+        - Effect: Allow
+          Action:
+            - dynamodb:DescribeStream
+            - dynamodb:GetRecords
+            - dynamodb:GetShardIterator
+            - dynamodb:ListStreams
+          Resource:
+            - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.CONNECTIONS_TABLE}/stream/*
+        
+        # WebSocket API Gateway Permissions
+        - Effect: Allow
+          Action:
+            - execute-api:ManageConnections
+          Resource:
+            - arn:aws:execute-api:${self:provider.region}:*:*/@connections/*
+        
+        # CloudWatch Logs Permissions (implicit but explicit for clarity)
+        - Effect: Allow
+          Action:
+            - logs:CreateLogGroup
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+          Resource:
+            - arn:aws:logs:${self:provider.region}:*:log-group:/aws/lambda/${self:service}-${self:provider.stage}-*:*
+
+# Lambda Layers
+layers:
+  shared:
+    path: layers/shared
+    name: ${self:service}-shared-layer-${self:provider.stage}
+    description: Shared utilities and dependencies for all Lambda functions
+    compatibleRuntimes:
+      - nodejs20.x
+    compatibleArchitectures:
+      - arm64
+    retain: false
+
+# Lambda Functions
+functions:
+  # ========================================
+  # AUTHORIZER (JWT Validation)
+  # ========================================
+  authorizer:
+    handler: lambdas/authorizer/index.handler
+    memorySize: 128
+    timeout: 3
+    description: JWT token authorizer for protected routes
+    layers:
+      - { Ref: SharedLambdaLayer }
+    environment:
+      NODE_ENV: ${self:provider.stage}
+
+  # ========================================
+  # REST API FUNCTIONS
+  # ========================================
+  
+  # Authentication Module
+  auth:
+    handler: lambdas/auth/index.handler
+    memorySize: 256
+    timeout: 10
+    description: Authentication endpoints - signup, login, logout
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - http:
+          path: /auth/signup
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+      - http:
+          path: /auth/login
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+      - http:
+          path: /auth/logout
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+
+  # User Profile Module
+  user:
+    handler: lambdas/user/index.handler
+    memorySize: 512
+    timeout: 10
+    description: User profile and feed endpoints
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - http:
+          path: /profile/view
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+      - http:
+          path: /profile/edit
+          method: patch
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+      - http:
+          path: /feed
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+
+  # Connection Management Module
+  connection:
+    handler: lambdas/connection/index.handler
+    memorySize: 256
+    timeout: 10
+    description: Connection request management endpoints
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - http:
+          path: /request/send/{status}/{toUserId}
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+          request:
+            parameters:
+              paths:
+                status: true
+                toUserId: true
+      - http:
+          path: /request/review/{status}/{requestId}
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+          request:
+            parameters:
+              paths:
+                status: true
+                requestId: true
+      - http:
+          path: /request
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+      - http:
+          path: /user/connections
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+
+  # DynamoDB Stream Handler for Notifications
+  connectionStream:
+    handler: lambdas/connection/streamHandler.handler
+    memorySize: 256
+    timeout: 30
+    description: Process connection events for notifications
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - stream:
+          type: dynamodb
+          arn:
+            Fn::GetAtt: [ConnectionsTable, StreamArn]
+          startingPosition: LATEST
+          batchSize: 10
+          maximumRetryAttempts: 2
+          enabled: true
+          filterPatterns:
+            - eventName: [INSERT, MODIFY]
+
+  # Chat Module
+  chat:
+    handler: lambdas/chat/index.handler
+    memorySize: 256
+    timeout: 10
+    description: Chat history and inbox endpoints
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - http:
+          path: /chat/inbox
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+      - http:
+          path: /chat/history/{chatId}
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+          request:
+            parameters:
+              paths:
+                chatId: true
+      - http:
+          path: /chat/read/{chatId}
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+          request:
+            parameters:
+              paths:
+                chatId: true
+
+  # Payment Module
+  payment:
+    handler: lambdas/payment/index.handler
+    memorySize: 256
+    timeout: 10
+    description: Payment processing and webhook endpoints
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - http:
+          path: /payment/create
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+      - http:
+          path: /payment/webhook
+          method: post
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - X-Razorpay-Signature
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+      - http:
+          path: /payment/history
+          method: get
+          cors:
+            origin: '*'
+            headers:
+              - Content-Type
+              - X-Amz-Date
+              - Authorization
+              - X-Api-Key
+              - X-Amz-Security-Token
+              - X-Amz-User-Agent
+            allowCredentials: false
+          authorizer:
+            name: authorizer
+            resultTtlInSeconds: 300
+            identitySource: method.request.header.Authorization
+            type: token
+
+  # ========================================
+  # WEBSOCKET FUNCTIONS
+  # ========================================
+  
+  wsConnect:
+    handler: lambdas/websocket/connect.handler
+    memorySize: 128
+    timeout: 10
+    description: WebSocket connection handler
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - websocket:
+          route: $connect
+
+  wsDisconnect:
+    handler: lambdas/websocket/disconnect.handler
+    memorySize: 128
+    timeout: 10
+    description: WebSocket disconnection handler
+    layers:
+      - { Ref: SharedLambdaLayer }
+    events:
+      - websocket:
+          route: $disconnect
+
+  wsMessage:
+    handler: lambdas/websocket/message.handler
+    memorySize: 512
+    timeout: 30
+    description: WebSocket message handler
+    layers:
+      - { Ref: SharedLambdaLayer }
+    environment:
+      WEBSOCKET_ENDPOINT:
+        Fn::Join:
+          - ''
+          - - 'https://'
+            - Ref: WebsocketsApi
+            - '.execute-api.'
+            - Ref: AWS::Region
+            - '.amazonaws.com/'
+            - ${self:provider.stage}
+    events:
+      - websocket:
+          route: $default
+
+# CloudFormation Resources
+resources:
+  Resources:
+    # ========================================
+    # DYNAMODB TABLES
+    # ========================================
+    
+    # Users Table
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:provider.environment.USERS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+          - AttributeName: GSI2PK
+            AttributeType: S
+          - AttributeName: GSI2SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: EmailIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+          - IndexName: FeedIndex
+            KeySchema:
+              - AttributeName: GSI2PK
+                KeyType: HASH
+              - AttributeName: GSI2SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: INCLUDE
+              NonKeyAttributes:
+                - userId
+                - firstName
+                - lastName
+                - photoUrl
+                - age
+                - city
+                - skills
+                - about
+                - gender
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        Tags:
+          - Key: Environment
+            Value: ${self:provider.stage}
+          - Key: Service
+            Value: ${self:service}
+
+    # Connections Table
+    ConnectionsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:provider.environment.CONNECTIONS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+          - AttributeName: GSI1SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: ReverseIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+              - AttributeName: GSI1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        Tags:
+          - Key: Environment
+            Value: ${self:provider.stage}
+          - Key: Service
+            Value: ${self:service}
+
+    # Chats Table
+    ChatsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:provider.environment.CHATS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+          - AttributeName: GSI1SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: InboxIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+              - AttributeName: GSI1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        Tags:
+          - Key: Environment
+            Value: ${self:provider.stage}
+          - Key: Service
+            Value: ${self:service}
+
+    # Payments Table
+    PaymentsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Retain
+      UpdateReplacePolicy: Retain
+      Properties:
+        TableName: ${self:provider.environment.PAYMENTS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+          - AttributeName: GSI1SK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: UserPaymentsIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+              - AttributeName: GSI1SK
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        Tags:
+          - Key: Environment
+            Value: ${self:provider.stage}
+          - Key: Service
+            Value: ${self:service}
+
+    # WebSocket Connections Table
+    WSConnectionsTable:
+      Type: AWS::DynamoDB::Table
+      DeletionPolicy: Delete
+      UpdateReplacePolicy: Delete
+      Properties:
+        TableName: ${self:provider.environment.WS_CONNECTIONS_TABLE}
+        BillingMode: PAY_PER_REQUEST
+        TimeToLiveSpecification:
+          Enabled: true
+          AttributeName: ttl
+        AttributeDefinitions:
+          - AttributeName: PK
+            AttributeType: S
+          - AttributeName: SK
+            AttributeType: S
+          - AttributeName: GSI1PK
+            AttributeType: S
+        KeySchema:
+          - AttributeName: PK
+            KeyType: HASH
+          - AttributeName: SK
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          - IndexName: ConnectionIdIndex
+            KeySchema:
+              - AttributeName: GSI1PK
+                KeyType: HASH
+            Projection:
+              ProjectionType: KEYS_ONLY
+        Tags:
+          - Key: Environment
+            Value: ${self:provider.stage}
+          - Key: Service
+            Value: ${self:service}
+
+    # ========================================
+    # API GATEWAY CONFIGURATION
+    # ========================================
+    
+    # Enable API Gateway Logs
+    ApiGatewayLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/apigateway/${self:service}-${self:provider.stage}
+        RetentionInDays: 7
+
+    # WebSocket API Logs
+    WebSocketLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /aws/websocket/${self:service}-${self:provider.stage}
+        RetentionInDays: 7
+
+  # ========================================
+  # STACK OUTPUTS
+  # ========================================
+  Outputs:
+    RestApiUrl:
+      Description: REST API endpoint URL
+      Value:
+        Fn::Join:
+          - ''
+          - - 'https://'
+            - Ref: ApiGatewayRestApi
+            - '.execute-api.'
+            - Ref: AWS::Region
+            - '.amazonaws.com/'
+            - ${self:provider.stage}
+      Export:
+        Name: ${self:service}-${self:provider.stage}-RestApiUrl
+    
+    WebSocketUrl:
+      Description: WebSocket API endpoint URL
+      Value:
+        Fn::Join:
+          - ''
+          - - 'wss://'
+            - Ref: WebsocketsApi
+            - '.execute-api.'
+            - Ref: AWS::Region
+            - '.amazonaws.com/'
+            - ${self:provider.stage}
+      Export:
+        Name: ${self:service}-${self:provider.stage}-WebSocketUrl
+    
+    UsersTableName:
+      Description: Users DynamoDB table name
+      Value:
+        Ref: UsersTable
+      Export:
+        Name: ${self:service}-${self:provider.stage}-UsersTable
+    
+    ConnectionsTableName:
+      Description: Connections DynamoDB table name
+      Value:
+        Ref: ConnectionsTable
+      Export:
+        Name: ${self:service}-${self:provider.stage}-ConnectionsTable
+    
+    ChatsTableName:
+      Description: Chats DynamoDB table name
+      Value:
+        Ref: ChatsTable
+      Export:
+        Name: ${self:service}-${self:provider.stage}-ChatsTable
+    
+    PaymentsTableName:
+      Description: Payments DynamoDB table name
+      Value:
+        Ref: PaymentsTable
+      Export:
+        Name: ${self:service}-${self:provider.stage}-PaymentsTable
+    
+    WSConnectionsTableName:
+      Description: WebSocket Connections DynamoDB table name
+      Value:
+        Ref: WSConnectionsTable
+      Export:
+        Name: ${self:service}-${self:provider.stage}-WSConnectionsTable
+    
+    ServiceEndpoint:
+      Description: Service endpoint for testing
+      Value:
+        Fn::Join:
+          - ''
+          - - 'https://'
+            - Ref: ApiGatewayRestApi
+            - '.execute-api.'
+            - Ref: AWS::Region
+            - '.amazonaws.com/'
+            - ${self:provider.stage}
+
+# Serverless Plugins
+plugins:
+  - serverless-offline
+  - serverless-prune-plugin
+
+# Plugin Configuration
+custom:
+  # Prune old Lambda versions
+  prune:
+    automatic: true
+    number: 3
+  
+  # Serverless Offline Configuration
+  serverless-offline:
+    httpPort: 3000
+    websocketPort: 3001
+    lambdaPort: 3002

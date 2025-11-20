@@ -1,0 +1,18 @@
+# Node modules
+node_modules/
+layers/shared/nodejs/node_modules/
+
+# Serverless directories
+.serverless/
+.env
+# Environment variables
+
+
+
+
+
+
+# Package lock files (optional - keep one)
+package-lock.json
+yarn.lock
+
